@@ -1,0 +1,24 @@
+version: "3.9"
+
+services:
+  backend:
+    build: ./backend
+    ports:
+      - "8000:8000"
+    environment:
+      ACE_STEP_BASE_URL: ${ACE_STEP_BASE_URL}
+      ACE_STEP_API_KEY: ${ACE_STEP_API_KEY}
+      ACE_STEP_DURATION_SECONDS: ${ACE_STEP_DURATION_SECONDS:-60}
+      ACE_STEP_EXTRA_PARAMS: ${ACE_STEP_EXTRA_PARAMS}
+      ACE_STEP_TIMEOUT_SECONDS: ${ACE_STEP_TIMEOUT_SECONDS:-30}
+      ACE_STEP_MOCK: ${ACE_STEP_MOCK:-1}
+      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-http://localhost:3000}
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "3000:3000"
+    environment:
+      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
+    depends_on:
+      - backend
