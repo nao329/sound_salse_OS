@@ -1,6 +1,7 @@
 import base64
 import io
 import json
+import math
 import os
 import time
 import uuid
@@ -127,7 +128,12 @@ def _get_mock_audio_base64(duration_seconds: int) -> str:
 
     sample_rate = 8000
     num_samples = int(duration_seconds * sample_rate)
-    pcm = b"\x00\x00" * num_samples
+    amplitude = int(0.22 * 32767)
+    frequency = 440.0
+    pcm = bytearray()
+    for i in range(num_samples):
+        sample = int(amplitude * math.sin(2 * math.pi * frequency * i / sample_rate))
+        pcm.extend(sample.to_bytes(2, byteorder="little", signed=True))
 
     buffer = io.BytesIO()
     with wave.open(buffer, "wb") as wf:
