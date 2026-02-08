@@ -1,0 +1,225 @@
+@import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap");
+
+:root {
+  --bg: #f5f1e9;
+  --bg-accent: #f0e4d4;
+  --panel: rgba(255, 255, 255, 0.86);
+  --panel-border: rgba(20, 18, 16, 0.08);
+  --text: #1a1612;
+  --muted: rgba(26, 22, 18, 0.6);
+  --accent: #ff8a3d;
+  --accent-2: #2f8f83;
+  --danger: #c84630;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: "IBM Plex Sans", sans-serif;
+  color: var(--text);
+  background: radial-gradient(circle at top left, #fff6ea 0%, var(--bg) 45%, #efe1ce 100%);
+  min-height: 100vh;
+}
+
+main.page {
+  padding: 48px 6vw 80px;
+  max-width: 1200px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+
+.hero {
+  display: grid;
+  gap: 12px;
+}
+
+.hero h1 {
+  font-family: "Space Grotesk", sans-serif;
+  font-size: clamp(2.2rem, 4vw, 3.6rem);
+  margin: 0;
+  letter-spacing: -0.02em;
+}
+
+.eyebrow {
+  text-transform: uppercase;
+  letter-spacing: 0.2em;
+  font-size: 0.72rem;
+  color: var(--muted);
+  margin: 0;
+}
+
+.subtitle {
+  max-width: 640px;
+  line-height: 1.6;
+  color: var(--muted);
+  margin: 0;
+}
+
+.panel-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 24px;
+  align-items: start;
+}
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 20px;
+  padding: 24px;
+  box-shadow: 0 18px 40px rgba(37, 25, 17, 0.12);
+  display: grid;
+  gap: 16px;
+  backdrop-filter: blur(12px);
+}
+
+.panel h2 {
+  font-family: "Space Grotesk", sans-serif;
+  font-size: 1.4rem;
+  margin: 0;
+}
+
+.form {
+  display: grid;
+  gap: 16px;
+}
+
+.field {
+  display: grid;
+  gap: 8px;
+  font-size: 0.95rem;
+}
+
+.field input[type="text"],
+.field input[type="file"] {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(26, 22, 18, 0.14);
+  font-size: 0.95rem;
+  background: #fffdf9;
+}
+
+button {
+  padding: 12px 18px;
+  border-radius: 999px;
+  border: none;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 0.95rem;
+  background: linear-gradient(120deg, var(--accent) 0%, #ffb347 100%);
+  color: #1a120c;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+button:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 20px rgba(255, 138, 61, 0.3);
+}
+
+button:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+button.ghost {
+  background: transparent;
+  border: 1px solid rgba(26, 22, 18, 0.2);
+  color: var(--text);
+}
+
+.status-card {
+  display: grid;
+  gap: 12px;
+}
+
+.status-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.badge {
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  background: rgba(47, 143, 131, 0.14);
+  color: var(--accent-2);
+  text-transform: uppercase;
+}
+
+.badge.failed {
+  background: rgba(200, 70, 48, 0.12);
+  color: var(--danger);
+}
+
+.badge.queued,
+.badge.running {
+  background: rgba(255, 138, 61, 0.16);
+  color: #b44d17;
+}
+
+.progress-track {
+  height: 10px;
+  background: rgba(26, 22, 18, 0.08);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.progress-bar {
+  height: 100%;
+  width: 20%;
+  background: linear-gradient(90deg, var(--accent-2), var(--accent));
+  transition: width 0.4s ease;
+}
+
+.progress-label {
+  font-size: 0.9rem;
+  color: var(--muted);
+  margin: 0;
+}
+
+.job-id {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.error {
+  color: var(--danger);
+  font-weight: 600;
+  margin: 0;
+}
+
+.empty {
+  color: var(--muted);
+  margin: 0;
+}
+
+.player {
+  display: grid;
+  gap: 12px;
+}
+
+.player audio {
+  width: 100%;
+}
+
+.download {
+  text-decoration: none;
+  color: var(--accent-2);
+  font-weight: 600;
+}
+
+@media (max-width: 720px) {
+  main.page {
+    padding: 32px 6vw 60px;
+  }
+}
