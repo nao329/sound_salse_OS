@@ -1,6 +1,6 @@
 # SoundSalesOS MVP
 
-This repository implements an MVP web app that generates 60-second background music from an image or document using the ACE-Step API (POST `/v1/music/generate` and GET `/v1/jobs/{job_id}`).
+This repository implements an MVP web app that generates 60-second background music from an image or document using the ACE-Step API (POST `/release_task` and POST `/query_result`).
 
 ## Requirements
 
@@ -21,12 +21,15 @@ Backend:
 
 - `ACE_STEP_BASE_URL` (required unless `ACE_STEP_MOCK=1`)
 - `ACE_STEP_API_KEY` (optional)
+- `ACE_STEP_API_KEY_IN_BODY` (default: `0`, set `1` to send `ai_token` in request body)
 - `ACE_STEP_DURATION_SECONDS` (default: `60`)
 - `ACE_STEP_PROMPT_FIELD` (default: `prompt`)
 - `ACE_STEP_DURATION_FIELD` (default: `audio_duration`)
 - `ACE_STEP_AUDIO_FORMAT` (default: `mp3`)
 - `ACE_STEP_THINKING` (default: `0`)
 - `ACE_STEP_USE_FORMAT` (default: `0`)
+- `ACE_STEP_CREATE_ENDPOINT` (default: `/release_task`)
+- `ACE_STEP_STATUS_ENDPOINT` (default: `/query_result`)
 - `ACE_STEP_EXTRA_PARAMS` (optional JSON string appended to request payload)
 - `ACE_STEP_TIMEOUT_SECONDS` (default: `30`)
 - `ACE_STEP_MOCK` (default: `1`, returns a silent WAV for local smoke tests)

@@ -7,7 +7,7 @@ import time
 import uuid
 import wave
 from dataclasses import dataclass
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional
 
 import httpx
 
@@ -31,22 +31,7 @@ def _parse_extra_params() -> Dict[str, Any]:
     except json.JSONDecodeError:
         return {}
 
-
-def _normalize_status(data: Dict[str, Any]) -> str:
-    for key in ("status", "state"):
-        value = data.get(key)
-        if isinstance(value, str) and value:
-            return value
-    nested = data.get("result") if isinstance(data.get("result"), dict) else {}
-    value = nested.get("status") if isinstance(nested, dict) else None
-    if isinstance(value, str) and value:
-        return value
-    return "unknown"
-
-
-def _normalize_audio_url(path: Optional[str], base_url: str) -> Optional[str]:
-    if not path:
-        return None
+def _join_url(base_url: str, path: str) -> str:
     if path.startswith("http://") or path.startswith("https://"):
         return path
     if not base_url:
@@ -56,94 +41,75 @@ def _normalize_audio_url(path: Optional[str], base_url: str) -> Optional[str]:
     return f"{base_url}/{path}"
 
 
-def _extract_audio_fields(data: Dict[str, Any], base_url: str) -> Tuple[Optional[str], Optional[str], Optional[str]]:
-    audio_url = None
-    audio_base64 = None
-    audio_mime = None
-
-    for key in ("audio_url", "audioUrl", "url"):
-        value = data.get(key)
-        if isinstance(value, str) and value:
-            audio_url = value
-            break
-
-    for key in ("audio_base64", "audioBase64", "base64", "audio_b64"):
-        value = data.get(key)
-        if isinstance(value, str) and value:
-            audio_base64 = value
-            break
-
-    for key in ("audio_mime", "mime", "mime_type", "content_type"):
-        value = data.get(key)
-        if isinstance(value, str) and value:
-            audio_mime = value
-            break
-
-    for container_key in ("result", "output", "data"):
-        nested = data.get(container_key)
-        if not isinstance(nested, dict):
-            continue
-        if audio_url is None:
-            paths = nested.get("audio_paths")
-            if isinstance(paths, list) and paths:
-                first = next((p for p in paths if isinstance(p, str) and p), None)
-                audio_url = _normalize_audio_url(first, base_url)
-        if audio_url is None:
-            for key in ("first_audio_path", "second_audio_path"):
-                value = nested.get(key)
-                if isinstance(value, str) and value:
-                    audio_url = _normalize_audio_url(value, base_url)
-                    break
-        if audio_url is None:
-            for key in ("audio_url", "audioUrl", "url"):
-                value = nested.get(key)
-                if isinstance(value, str) and value:
-                    audio_url = _normalize_audio_url(value, base_url)
-                    break
-        if audio_base64 is None:
-            for key in ("audio_base64", "audioBase64", "base64", "audio_b64"):
-                value = nested.get(key)
-                if isinstance(value, str) and value:
-                    audio_base64 = value
-                    break
-        if audio_mime is None:
-            for key in ("audio_mime", "mime", "mime_type", "content_type"):
-                value = nested.get(key)
-                if isinstance(value, str) and value:
-                    audio_mime = value
-                    break
-
-    if audio_url:
-        audio_url = _normalize_audio_url(audio_url, base_url)
-
-    return audio_url, audio_base64, audio_mime
+def _normalize_audio_url(path: Optional[str], base_url: str) -> Optional[str]:
+    if not path:
+        return None
+    return _join_url(base_url, path)
 
 
-def _extract_progress(data: Dict[str, Any]) -> Optional[float]:
-    for key in ("progress", "progress_percent", "percent", "pct"):
-        value = data.get(key)
-        if isinstance(value, (int, float)):
-            return float(value)
-    nested = data.get("result") if isinstance(data.get("result"), dict) else {}
-    if isinstance(nested, dict):
-        for key in ("progress", "progress_percent", "percent", "pct"):
-            value = nested.get(key)
-            if isinstance(value, (int, float)):
-                return float(value)
+def _unwrap_response(data: Dict[str, Any]) -> Dict[str, Any]:
+    if not isinstance(data, dict):
+        raise RuntimeError("ACE-Step response is not a JSON object.")
+    code = data.get("code")
+    error = data.get("error")
+    if code is not None and code != 200:
+        raise RuntimeError(error or f"ACE-Step returned code {code}.")
+    if error:
+        raise RuntimeError(error)
+    payload = data.get("data")
+    if payload is None:
+        return data
+    if isinstance(payload, dict):
+        return payload
+    return {"data": payload}
+
+
+def _map_status(value: Any) -> str:
+    if isinstance(value, (int, float)):
+        if int(value) == 1:
+            return "succeeded"
+        if int(value) == 2:
+            return "failed"
+        if int(value) == 0:
+            return "running"
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"1", "succeeded", "success", "done", "completed"}:
+            return "succeeded"
+        if normalized in {"2", "failed", "error"}:
+            return "failed"
+        if normalized in {"0", "queued", "running", "processing"}:
+            return "running"
+    return "unknown"
+
+
+def _parse_result_payload(value: Any) -> Optional[Dict[str, Any]]:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            return None
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, list) and value:
+        first = value[0]
+        if isinstance(first, dict):
+            return first
     return None
 
 
-def _extract_error(data: Dict[str, Any]) -> Optional[str]:
-    for key in ("error", "message", "detail"):
-        value = data.get(key)
-        if isinstance(value, str) and value:
-            return value
-    nested = data.get("result") if isinstance(data.get("result"), dict) else {}
-    if isinstance(nested, dict):
-        for key in ("error", "message", "detail"):
-            value = nested.get(key)
-            if isinstance(value, str) and value:
-                return value
+def _audio_mime_from_url(url: Optional[str]) -> Optional[str]:
+    if not url:
+        return None
+    lowered = url.split("?")[0].lower()
+    if lowered.endswith(".mp3"):
+        return "audio/mpeg"
+    if lowered.endswith(".wav"):
+        return "audio/wav"
+    if lowered.endswith(".flac"):
+        return "audio/flac"
     return None
 
 
@@ -183,6 +149,9 @@ class AceStepClient:
     audio_format: str
     thinking: bool
     use_format: bool
+    create_endpoint: str
+    status_endpoint: str
+    api_key_in_body: bool
     extra_params: Dict[str, Any]
     timeout_seconds: float
     mock: bool
@@ -197,6 +166,9 @@ class AceStepClient:
         audio_format = os.getenv("ACE_STEP_AUDIO_FORMAT", "mp3").strip() or "mp3"
         thinking = _env_bool("ACE_STEP_THINKING", default=False)
         use_format = _env_bool("ACE_STEP_USE_FORMAT", default=False)
+        create_endpoint = os.getenv("ACE_STEP_CREATE_ENDPOINT", "/release_task").strip() or "/release_task"
+        status_endpoint = os.getenv("ACE_STEP_STATUS_ENDPOINT", "/query_result").strip() or "/query_result"
+        api_key_in_body = _env_bool("ACE_STEP_API_KEY_IN_BODY", default=False)
         timeout_seconds = float(os.getenv("ACE_STEP_TIMEOUT_SECONDS", "30"))
         extra_params = _parse_extra_params()
         mock = _env_bool("ACE_STEP_MOCK", default=False)
@@ -213,6 +185,9 @@ class AceStepClient:
             audio_format=audio_format,
             thinking=thinking,
             use_format=use_format,
+            create_endpoint=create_endpoint,
+            status_endpoint=status_endpoint,
+            api_key_in_body=api_key_in_body,
             extra_params=extra_params,
             timeout_seconds=timeout_seconds,
             mock=mock,
@@ -234,28 +209,30 @@ class AceStepClient:
             payload["thinking"] = True
         if self.use_format:
             payload["use_format"] = True
+        if self.api_key and self.api_key_in_body:
+            payload["ai_token"] = self.api_key
         payload.update(self.extra_params)
 
         headers = {"Content-Type": "application/json"}
-        if self.api_key:
+        if self.api_key and not self.api_key_in_body:
             headers["Authorization"] = f"Bearer {self.api_key}"
 
+        url = _join_url(self.base_url, self.create_endpoint)
         async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-            response = await client.post(f"{self.base_url}/v1/music/generate", json=payload, headers=headers)
+            response = await client.post(url, json=payload, headers=headers)
             response.raise_for_status()
             data = response.json()
 
-        for key in ("job_id", "id"):
-            value = data.get(key)
+        payload = _unwrap_response(data)
+        if isinstance(payload, dict) and "data" in payload and isinstance(payload["data"], dict):
+            payload = payload["data"]
+
+        for key in ("task_id", "job_id", "id"):
+            value = payload.get(key) if isinstance(payload, dict) else None
             if isinstance(value, str) and value:
                 return value
 
-        nested = data.get("data") if isinstance(data.get("data"), dict) else {}
-        value = nested.get("job_id") if isinstance(nested, dict) else None
-        if isinstance(value, str) and value:
-            return value
-
-        raise RuntimeError("ACE-Step response missing job_id.")
+        raise RuntimeError("ACE-Step response missing task_id.")
 
     async def get_job(self, job_id: str) -> Dict[str, Any]:
         if self.mock:
@@ -278,27 +255,74 @@ class AceStepClient:
                 response["audio_mime"] = "audio/wav"
             return response
 
-        headers = {}
-        if self.api_key:
+        headers: Dict[str, str] = {}
+        if self.api_key and not self.api_key_in_body:
             headers["Authorization"] = f"Bearer {self.api_key}"
 
+        payload: Dict[str, Any] = {"task_id_list": [job_id]}
+        if self.api_key and self.api_key_in_body:
+            payload["ai_token"] = self.api_key
+
+        url = _join_url(self.base_url, self.status_endpoint)
         async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-            response = await client.get(f"{self.base_url}/v1/jobs/{job_id}", headers=headers)
+            response = await client.post(url, json=payload, headers=headers)
             response.raise_for_status()
             data = response.json()
 
-        status = _normalize_status(data)
-        audio_url, audio_base64, audio_mime = _extract_audio_fields(data, self.base_url)
-        progress = _extract_progress(data)
-        error = _extract_error(data)
+        payload = _unwrap_response(data)
+        results = None
+        if isinstance(payload, dict) and isinstance(payload.get("data"), list):
+            results = payload.get("data")
+        elif isinstance(payload, list):
+            results = payload
 
-        if progress is None:
-            if status == "queued":
-                progress = 10
-            elif status == "running":
-                progress = 60
-            elif status == "succeeded":
-                progress = 100
+        entry: Dict[str, Any] = {}
+        if isinstance(results, list) and results:
+            matched = next(
+                (
+                    item
+                    for item in results
+                    if isinstance(item, dict)
+                    and item.get("task_id") == job_id
+                ),
+                None,
+            )
+            if isinstance(matched, dict):
+                entry = matched
+            else:
+                entry = results[0] if isinstance(results[0], dict) else {}
+
+        status = _map_status(entry.get("status"))
+        progress = None
+        if status == "running":
+            progress = 30
+        elif status == "succeeded":
+            progress = 100
+        elif status == "failed":
+            progress = 0
+
+        audio_url = None
+        audio_base64 = None
+        audio_mime = None
+        error = None
+
+        if status == "succeeded":
+            result_payload = _parse_result_payload(entry.get("result"))
+            if result_payload:
+                for key in ("file", "url", "audio_url", "path"):
+                    value = result_payload.get(key)
+                    if isinstance(value, str) and value:
+                        audio_url = _normalize_audio_url(value, self.base_url)
+                        break
+                audio_mime = _audio_mime_from_url(audio_url)
+        elif status == "failed":
+            for key in ("error", "message", "detail"):
+                value = entry.get(key)
+                if isinstance(value, str) and value:
+                    error = value
+                    break
+            if error is None:
+                error = "Generation failed."
 
         return {
             "job_id": job_id,
@@ -308,6 +332,6 @@ class AceStepClient:
             "audio_mime": audio_mime,
             "progress": progress,
             "error": error,
-            "queue_position": data.get("queue_position"),
-            "eta_seconds": data.get("eta_seconds"),
+            "queue_position": entry.get("queue_position"),
+            "eta_seconds": entry.get("eta_seconds"),
         }
