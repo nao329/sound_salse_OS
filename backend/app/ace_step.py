@@ -44,7 +44,19 @@ def _normalize_status(data: Dict[str, Any]) -> str:
     return "unknown"
 
 
-def _extract_audio_fields(data: Dict[str, Any]) -> Tuple[Optional[str], Optional[str], Optional[str]]:
+def _normalize_audio_url(path: Optional[str], base_url: str) -> Optional[str]:
+    if not path:
+        return None
+    if path.startswith("http://") or path.startswith("https://"):
+        return path
+    if not base_url:
+        return path
+    if path.startswith("/"):
+        return f"{base_url}{path}"
+    return f"{base_url}/{path}"
+
+
+def _extract_audio_fields(data: Dict[str, Any], base_url: str) -> Tuple[Optional[str], Optional[str], Optional[str]]:
     audio_url = None
     audio_base64 = None
     audio_mime = None
@@ -72,10 +84,21 @@ def _extract_audio_fields(data: Dict[str, Any]) -> Tuple[Optional[str], Optional
         if not isinstance(nested, dict):
             continue
         if audio_url is None:
+            paths = nested.get("audio_paths")
+            if isinstance(paths, list) and paths:
+                first = next((p for p in paths if isinstance(p, str) and p), None)
+                audio_url = _normalize_audio_url(first, base_url)
+        if audio_url is None:
+            for key in ("first_audio_path", "second_audio_path"):
+                value = nested.get(key)
+                if isinstance(value, str) and value:
+                    audio_url = _normalize_audio_url(value, base_url)
+                    break
+        if audio_url is None:
             for key in ("audio_url", "audioUrl", "url"):
                 value = nested.get(key)
                 if isinstance(value, str) and value:
-                    audio_url = value
+                    audio_url = _normalize_audio_url(value, base_url)
                     break
         if audio_base64 is None:
             for key in ("audio_base64", "audioBase64", "base64", "audio_b64"):
@@ -89,6 +112,9 @@ def _extract_audio_fields(data: Dict[str, Any]) -> Tuple[Optional[str], Optional
                 if isinstance(value, str) and value:
                     audio_mime = value
                     break
+
+    if audio_url:
+        audio_url = _normalize_audio_url(audio_url, base_url)
 
     return audio_url, audio_base64, audio_mime
 
@@ -154,6 +180,9 @@ class AceStepClient:
     duration_seconds: int
     prompt_field: str
     duration_field: str
+    audio_format: str
+    thinking: bool
+    use_format: bool
     extra_params: Dict[str, Any]
     timeout_seconds: float
     mock: bool
@@ -164,7 +193,10 @@ class AceStepClient:
         api_key = os.getenv("ACE_STEP_API_KEY")
         duration = int(os.getenv("ACE_STEP_DURATION_SECONDS", "60"))
         prompt_field = os.getenv("ACE_STEP_PROMPT_FIELD", "prompt")
-        duration_field = os.getenv("ACE_STEP_DURATION_FIELD", "duration_seconds")
+        duration_field = os.getenv("ACE_STEP_DURATION_FIELD", "audio_duration")
+        audio_format = os.getenv("ACE_STEP_AUDIO_FORMAT", "mp3").strip() or "mp3"
+        thinking = _env_bool("ACE_STEP_THINKING", default=False)
+        use_format = _env_bool("ACE_STEP_USE_FORMAT", default=False)
         timeout_seconds = float(os.getenv("ACE_STEP_TIMEOUT_SECONDS", "30"))
         extra_params = _parse_extra_params()
         mock = _env_bool("ACE_STEP_MOCK", default=False)
@@ -178,6 +210,9 @@ class AceStepClient:
             duration_seconds=duration,
             prompt_field=prompt_field,
             duration_field=duration_field,
+            audio_format=audio_format,
+            thinking=thinking,
+            use_format=use_format,
             extra_params=extra_params,
             timeout_seconds=timeout_seconds,
             mock=mock,
@@ -192,7 +227,13 @@ class AceStepClient:
         payload: Dict[str, Any] = {
             self.prompt_field: prompt,
             self.duration_field: self.duration_seconds,
+            "audio_format": self.audio_format,
+            "lyrics": "",
         }
+        if self.thinking:
+            payload["thinking"] = True
+        if self.use_format:
+            payload["use_format"] = True
         payload.update(self.extra_params)
 
         headers = {"Content-Type": "application/json"}
@@ -247,9 +288,17 @@ class AceStepClient:
             data = response.json()
 
         status = _normalize_status(data)
-        audio_url, audio_base64, audio_mime = _extract_audio_fields(data)
+        audio_url, audio_base64, audio_mime = _extract_audio_fields(data, self.base_url)
         progress = _extract_progress(data)
         error = _extract_error(data)
+
+        if progress is None:
+            if status == "queued":
+                progress = 10
+            elif status == "running":
+                progress = 60
+            elif status == "succeeded":
+                progress = 100
 
         return {
             "job_id": job_id,
@@ -259,4 +308,6 @@ class AceStepClient:
             "audio_mime": audio_mime,
             "progress": progress,
             "error": error,
+            "queue_position": data.get("queue_position"),
+            "eta_seconds": data.get("eta_seconds"),
         }
