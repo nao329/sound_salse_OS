@@ -1,0 +1,256 @@
+import base64
+import io
+import json
+import os
+import time
+import uuid
+import wave
+from dataclasses import dataclass
+from typing import Any, Dict, Optional, Tuple
+
+import httpx
+
+MOCK_JOBS: Dict[str, float] = {}
+MOCK_AUDIO_CACHE: Dict[int, str] = {}
+
+
+def _env_bool(name: str, default: bool = False) -> bool:
+    value = os.getenv(name)
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "y", "on"}
+
+
+def _parse_extra_params() -> Dict[str, Any]:
+    raw = os.getenv("ACE_STEP_EXTRA_PARAMS", "").strip()
+    if not raw:
+        return {}
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+
+
+def _normalize_status(data: Dict[str, Any]) -> str:
+    for key in ("status", "state"):
+        value = data.get(key)
+        if isinstance(value, str) and value:
+            return value
+    nested = data.get("result") if isinstance(data.get("result"), dict) else {}
+    value = nested.get("status") if isinstance(nested, dict) else None
+    if isinstance(value, str) and value:
+        return value
+    return "unknown"
+
+
+def _extract_audio_fields(data: Dict[str, Any]) -> Tuple[Optional[str], Optional[str], Optional[str]]:
+    audio_url = None
+    audio_base64 = None
+    audio_mime = None
+
+    for key in ("audio_url", "audioUrl", "url"):
+        value = data.get(key)
+        if isinstance(value, str) and value:
+            audio_url = value
+            break
+
+    for key in ("audio_base64", "audioBase64", "base64", "audio_b64"):
+        value = data.get(key)
+        if isinstance(value, str) and value:
+            audio_base64 = value
+            break
+
+    for key in ("audio_mime", "mime", "mime_type", "content_type"):
+        value = data.get(key)
+        if isinstance(value, str) and value:
+            audio_mime = value
+            break
+
+    for container_key in ("result", "output", "data"):
+        nested = data.get(container_key)
+        if not isinstance(nested, dict):
+            continue
+        if audio_url is None:
+            for key in ("audio_url", "audioUrl", "url"):
+                value = nested.get(key)
+                if isinstance(value, str) and value:
+                    audio_url = value
+                    break
+        if audio_base64 is None:
+            for key in ("audio_base64", "audioBase64", "base64", "audio_b64"):
+                value = nested.get(key)
+                if isinstance(value, str) and value:
+                    audio_base64 = value
+                    break
+        if audio_mime is None:
+            for key in ("audio_mime", "mime", "mime_type", "content_type"):
+                value = nested.get(key)
+                if isinstance(value, str) and value:
+                    audio_mime = value
+                    break
+
+    return audio_url, audio_base64, audio_mime
+
+
+def _extract_progress(data: Dict[str, Any]) -> Optional[float]:
+    for key in ("progress", "progress_percent", "percent", "pct"):
+        value = data.get(key)
+        if isinstance(value, (int, float)):
+            return float(value)
+    nested = data.get("result") if isinstance(data.get("result"), dict) else {}
+    if isinstance(nested, dict):
+        for key in ("progress", "progress_percent", "percent", "pct"):
+            value = nested.get(key)
+            if isinstance(value, (int, float)):
+                return float(value)
+    return None
+
+
+def _extract_error(data: Dict[str, Any]) -> Optional[str]:
+    for key in ("error", "message", "detail"):
+        value = data.get(key)
+        if isinstance(value, str) and value:
+            return value
+    nested = data.get("result") if isinstance(data.get("result"), dict) else {}
+    if isinstance(nested, dict):
+        for key in ("error", "message", "detail"):
+            value = nested.get(key)
+            if isinstance(value, str) and value:
+                return value
+    return None
+
+
+def _get_mock_audio_base64(duration_seconds: int) -> str:
+    cached = MOCK_AUDIO_CACHE.get(duration_seconds)
+    if cached:
+        return cached
+
+    sample_rate = 8000
+    num_samples = int(duration_seconds * sample_rate)
+    pcm = b"\x00\x00" * num_samples
+
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm)
+
+    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+    MOCK_AUDIO_CACHE[duration_seconds] = encoded
+    return encoded
+
+
+@dataclass
+class AceStepClient:
+    base_url: str
+    api_key: Optional[str]
+    duration_seconds: int
+    prompt_field: str
+    duration_field: str
+    extra_params: Dict[str, Any]
+    timeout_seconds: float
+    mock: bool
+
+    @classmethod
+    def from_env(cls) -> "AceStepClient":
+        base_url = os.getenv("ACE_STEP_BASE_URL", "").strip()
+        api_key = os.getenv("ACE_STEP_API_KEY")
+        duration = int(os.getenv("ACE_STEP_DURATION_SECONDS", "60"))
+        prompt_field = os.getenv("ACE_STEP_PROMPT_FIELD", "prompt")
+        duration_field = os.getenv("ACE_STEP_DURATION_FIELD", "duration_seconds")
+        timeout_seconds = float(os.getenv("ACE_STEP_TIMEOUT_SECONDS", "30"))
+        extra_params = _parse_extra_params()
+        mock = _env_bool("ACE_STEP_MOCK", default=False)
+
+        if not base_url and not mock:
+            raise RuntimeError("ACE_STEP_BASE_URL is required unless ACE_STEP_MOCK=1.")
+
+        return cls(
+            base_url=base_url.rstrip("/"),
+            api_key=api_key,
+            duration_seconds=duration,
+            prompt_field=prompt_field,
+            duration_field=duration_field,
+            extra_params=extra_params,
+            timeout_seconds=timeout_seconds,
+            mock=mock,
+        )
+
+    async def create_job(self, prompt: str) -> str:
+        if self.mock:
+            job_id = f"mock-{uuid.uuid4().hex}"
+            MOCK_JOBS[job_id] = time.time()
+            return job_id
+
+        payload: Dict[str, Any] = {
+            self.prompt_field: prompt,
+            self.duration_field: self.duration_seconds,
+        }
+        payload.update(self.extra_params)
+
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+
+        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+            response = await client.post(f"{self.base_url}/v1/music/generate", json=payload, headers=headers)
+            response.raise_for_status()
+            data = response.json()
+
+        for key in ("job_id", "id"):
+            value = data.get(key)
+            if isinstance(value, str) and value:
+                return value
+
+        nested = data.get("data") if isinstance(data.get("data"), dict) else {}
+        value = nested.get("job_id") if isinstance(nested, dict) else None
+        if isinstance(value, str) and value:
+            return value
+
+        raise RuntimeError("ACE-Step response missing job_id.")
+
+    async def get_job(self, job_id: str) -> Dict[str, Any]:
+        if self.mock:
+            started_at = MOCK_JOBS.get(job_id, time.time())
+            elapsed = time.time() - started_at
+            if elapsed < 1:
+                status = "queued"
+            elif elapsed < 4:
+                status = "running"
+            else:
+                status = "succeeded"
+
+            response: Dict[str, Any] = {
+                "job_id": job_id,
+                "status": status,
+                "progress": min(elapsed / 4, 1.0),
+            }
+            if status == "succeeded":
+                response["audio_base64"] = _get_mock_audio_base64(self.duration_seconds)
+                response["audio_mime"] = "audio/wav"
+            return response
+
+        headers = {}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+
+        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+            response = await client.get(f"{self.base_url}/v1/jobs/{job_id}", headers=headers)
+            response.raise_for_status()
+            data = response.json()
+
+        status = _normalize_status(data)
+        audio_url, audio_base64, audio_mime = _extract_audio_fields(data)
+        progress = _extract_progress(data)
+        error = _extract_error(data)
+
+        return {
+            "job_id": job_id,
+            "status": status,
+            "audio_url": audio_url,
+            "audio_base64": audio_base64,
+            "audio_mime": audio_mime,
+            "progress": progress,
+            "error": error,
+        }
